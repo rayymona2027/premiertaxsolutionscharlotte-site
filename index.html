@@ -6800,6 +6800,9 @@ input[readonly]{background:var(--surface2);font-weight:800}
         {h:"Income & documents",fields:[
           CHK("Income documents provided (check all that apply)",[["income_w2","W-2"],["income_1099","1099"],
             ["income_unemployment","Unemployment"],["income_retirement","Retirement"],["income_other","Other"]]),
+          CHK("College student & rideshare (check all that apply)",[
+            ["income_college_1098t","College student (1098-T)"],
+            ["income_rideshare","Rideshare (Uber/Lyft/DoorDash etc.)"]]),
           T("income_other_text","Other income — describe",{w:"full"}),
           CHK("Did you have Marketplace (HealthCare.gov) insurance?",
             [["marketplace_no","No"],["marketplace_yes","Yes — Form 1095-A is attached"]],{exclusive:"marketplace"}),
@@ -7720,7 +7723,9 @@ input[readonly]{background:var(--surface2);font-weight:800}
   }
   /* Banking page stamped onto the completed Client Application Packet PDF —
      the blank packet PDF has no banking fields, so this page carries the
-     verified banking information plus the preparer name and date. */
+     verified banking information plus the preparer name and date. It also
+     carries the College student (1098-T) and Rideshare checkboxes, which
+     likewise have no fields in the blank packet PDF. */
   function drawBankingPage(PDFLib,doc,font,bold,values){
     var first=doc.getPage(0), size=first.getSize();
     var W=size.width,H=size.height,page=doc.addPage([W,H]);
@@ -7758,6 +7763,22 @@ input[readonly]{background:var(--surface2);font-weight:800}
           ? "Banking information as entered on the application."
           : "No banking information was entered on this application.");
     page.drawText(note,{x:54,y:y-6,size:10,font:font,color:muted});
+    /* College student (1098-T) / Rideshare, as checked on the application. */
+    var docChecks=[
+      ["College student (1098-T)",!!values.income_college_1098t],
+      ["Rideshare (Uber/Lyft/DoorDash etc.)",!!values.income_rideshare]
+    ];
+    var cy=y-52;
+    page.drawText("College student & rideshare (checked on the application)",
+      {x:54,y:cy,size:11,font:bold,color:ink});
+    cy-=30;
+    docChecks.forEach(function(c){
+      page.drawRectangle({x:54,y:cy-3,width:14,height:14,borderColor:muted,
+        borderWidth:1.2,color:PDFLib.rgb(1,1,1)});
+      if(c[1]) page.drawText("X",{x:57.5,y:cy,size:11,font:bold,color:green});
+      page.drawText(c[0],{x:78,y:cy,size:11.5,font:font,color:ink});
+      cy-=30;
+    });
   }
   function makeFilledPdf(formId,values){
     var form=FORMS[formId], types=fieldTypes(form);
