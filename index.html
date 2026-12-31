@@ -281,6 +281,26 @@ footer .legal{border-top:1px solid rgba(255,255,255,.18);margin-top:30px;padding
 .opf-bank-status.err{background:#fef3f2;border-color:#f5c6c0;color:var(--danger)}
 @media (prefers-color-scheme:dark){.opf-bank-status.err{background:#2c1412;border-color:#5c2a24;color:#ffb4a8}}
 .opf input[aria-invalid="true"]{border-color:var(--danger);outline:3px solid color-mix(in srgb,var(--danger) 25%,transparent)}
+/* pull client info from an old return / W-2 (top of Client Application Packet) */
+.opf-pull{border:2px dashed var(--gold);border-radius:18px;background:var(--surface2);padding:16px;margin:0 0 18px;text-align:center}
+.opf-pull.drag{border-color:var(--green2);background:var(--surface)}
+.opf-pull-btn{display:block;width:100%;min-height:64px;border:0;border-radius:14px;background:var(--gold);color:#12241b;font:inherit;font-weight:800;font-size:1.12rem;line-height:1.3;padding:16px 18px;cursor:pointer}
+.opf-pull-btn span{font-weight:700}
+.opf-pull-btn:disabled{opacity:.65;cursor:wait}
+.opf-pull p{color:var(--muted);font-size:.95rem;margin:12px auto 0;max-width:44rem;text-align:left}
+.opf-pull-status{display:none;text-align:left;border-radius:12px;padding:12px 14px;font-weight:700;margin-top:12px;background:var(--bg);border:1.5px solid var(--gold)}
+.opf-pull-status.show{display:block}
+.opf-pull-status.err{border-color:#f5c6c0;color:var(--danger)}
+@media (prefers-color-scheme:dark){.opf-pull-status.err{border-color:#5c2a24;color:#ffb4a8}}
+.opf-pull-summary{display:none;text-align:left;border-radius:12px;padding:14px 16px;margin-top:12px;background:#fdf8e7;border:1.5px solid var(--gold);color:#12241b}
+@media (prefers-color-scheme:dark){.opf-pull-summary{background:#2c2410;color:#f5e9c8}}
+.opf-pull-summary.show{display:block}
+.opf-pull-summary h4{margin:0 0 8px;font-size:1.05rem}
+.opf-pull-summary ul{margin:6px 0 10px;padding-left:20px}
+.opf-pull-summary li{margin:3px 0;overflow-wrap:anywhere}
+.opf-pull-summary p{color:inherit;margin:8px 0 0;max-width:none}
+.opf textarea.autofilled{background:#fdf3c7!important;border-color:var(--gold)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--gold) 45%,transparent);color:#12241b}
+.opf-check:has(input.autofilled){border-color:var(--gold);background:#fdf3c7;color:#12241b}
 .opf-secondary{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .saved-form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;
   background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px}
@@ -5115,6 +5135,9 @@ input[readonly]{background:var(--surface2);font-weight:800}
   function setDocStatus(entry,status,msg,progress){
     entry.status=status; if(msg!=null) entry.statusMsg=msg;
     if(progress!=null) entry.progress=progress;
+    /* The Client Application Packet reuses this same reader with its own
+       status box — its entries are not estimate documents. */
+    if(entry.onStatus){ entry.onStatus(entry); return; }
     renderEstFiles();
   }
   /* One shared OCR worker, kept alive between documents so the 2nd and 3rd
@@ -6286,6 +6309,14 @@ input[readonly]{background:var(--surface2);font-weight:800}
     });
   }
   window.__ptsParseDocText=parseDocText; /* lets the team verify document reading */
+  /* Same document reader (PDF text, photo/screenshot OCR, HEIC conversion)
+     for the Client Application Packet's "pull client info" upload box.
+     Resolves {text, confidence}; onStatus(entry) gets reading progress. */
+  window.__ptsReadDocumentText=function(file,onStatus){
+    var entry={name:(file&&file.name)||"document",status:"reading",
+      statusMsg:"",progress:4,onStatus:onStatus||null};
+    return readDocumentFile(file,entry);
+  };
   $("estimateForm").addEventListener("input",function(e){
     if(e.target&&e.target.classList) e.target.classList.remove("autofilled");
     if(!(e.target&&e.target.dataset&&e.target.dataset.docAmt)) clearVerify();
@@ -7132,6 +7163,425 @@ input[readonly]{background:var(--surface2);font-weight:800}
     return false;
   }
 
+  /* ---- Pull client info from an old tax return / W-2 upload ----
+     Rushing preparer taps the box at the top of the Client Application
+     Packet, picks the old return or W-2 (PDF, photo, or screenshot), and
+     the same document reader the Estimate uses reads it on this device.
+     Only basic-info boxes that exist on this packet are filled, only
+     where they are still blank, and filled boxes turn yellow to check.
+     BANKING IS NEVER PULLED from an upload — routing/account numbers are
+     always typed in and re-entered to verify, exactly as built above.
+     There is no SSN box on this packet, so a Social Security number is
+     never saved here; only its last 4 digits are shown in the summary. */
+  var PULL_LABELS={};
+  FORMS.packet.sections.forEach(function(sec){ sec.fields.forEach(function(f){
+    if(f.kind==="checks"||f.kind==="ynna")
+      f.options.forEach(function(o){ PULL_LABELS[o[0]]=f.label.replace(/ \(check.*$/,"")+" — "+o[1]; });
+    else if(f.name) PULL_LABELS[f.name]=f.label;
+  }); });
+  function pullMoney(n){ return "$"+Number(n).toLocaleString("en-US",
+    {minimumFractionDigits:2,maximumFractionDigits:2}); }
+  function cleanPullName(raw){
+    var s=String(raw==null?"":raw).trim();
+    var comma=s.match(/^([A-Za-z][A-Za-z'’\- ]{1,40}),\s*([A-Za-z][A-Za-z'’\- ]{1,40})$/);
+    if(comma) s=comma[2]+" "+comma[1]; /* "Public, Jane" -> "Jane Public" */
+    s=s.split(/\b(?:ssn|social security|date of birth|dob|phone|email|address|employer|employee|taxpayer|spouse|dependent|wages|filing status|relationship)\b/i)[0];
+    s=s.replace(/[^A-Za-z .'\-]/g," ").replace(/\s+/g," ").trim()
+       .replace(/^(?:name|mr|mrs|ms|miss|dr)\.?\s+/i,"");
+    var words=s.split(" ").filter(Boolean);
+    if(words.length<2||words.length>4) return "";
+    if(words.some(function(w){ return w.replace(/[^A-Za-z]/g,"").length===0; })) return "";
+    if(/\b(form|tax|statement|department|treasury|internal|revenue|premier|solutions|charlotte|copy|box|street|avenue|road|drive|suite|income|return|summary|wage|compensation|withheld|unknown|none|n\/a|name|first|last|address|home|mailing|employee|employer|taxpayer|spouse|dependent|relationship|birth)\b/i.test(s)) return "";
+    if(s===s.toUpperCase()||s===s.toLowerCase())
+      s=words.map(function(w){
+        return w.split("-").map(function(p){
+          return p.length<=1?p.toUpperCase()
+            :p.charAt(0).toUpperCase()+p.slice(1).toLowerCase();
+        }).join("-");
+      }).join(" ");
+    return s;
+  }
+  function pullNameAfter(lines,patterns){
+    for(var p=0;p<patterns.length;p++){
+      for(var i=0;i<lines.length;i++){
+        var m=lines[i].match(patterns[p]); if(!m) continue;
+        var rest=lines[i].slice(m.index+m[0].length).replace(/^[\s:.\-]+/,"").trim();
+        var name=cleanPullName(rest);
+        if(name) return name;
+        if(i+1<lines.length){
+          name=cleanPullName(lines[i+1]);
+          if(name) return name;
+        }
+      }
+    }
+    return "";
+  }
+  function pullDateISO(s){
+    if(!s) return "";
+    var months={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+    var m=String(s).match(/\b(19|20)\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/);
+    var y,mo,d;
+    if(m){ y=+String(s).slice(m.index,m.index+4); mo=+m[2]; d=+m[3]; }
+    else if((m=String(s).match(/\b(0?[1-9]|1[0-2])[\/\-](0?[1-9]|[12]\d|3[01])[\/\-]((?:19|20)\d{2})\b/))){
+      mo=+m[1]; d=+m[2]; y=+m[3];
+    }else if((m=String(s).match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+((?:19|20)\d{2})\b/i))){
+      mo=months[m[1].slice(0,3).toLowerCase()]; d=+m[2]; y=+m[3];
+    }else return "";
+    var dt=new Date(y,mo-1,d);
+    if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d) return "";
+    if(y<1900||dt>new Date()) return "";
+    var pad=function(n){ return (n<10?"0":"")+n; };
+    return y+"-"+pad(mo)+"-"+pad(d);
+  }
+  function pullDob(lines,who){
+    var dateRe="(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[\\/\\-]\\d{1,2}[\\/\\-](?:19|20)\\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+(?:19|20)\\d{2})";
+    var label=who==="spouse"
+      ? new RegExp("spouse[^\\n]{0,30}?(?:date of birth|dob|birth ?date)\\D{0,12}("+dateRe+")","i")
+      : new RegExp("(?:taxpayer|client|employee|your)?\\s*(?:date of birth|dob|birth ?date)\\D{0,12}("+dateRe+")","i");
+    for(var i=0;i<lines.length;i++){
+      if(who!=="spouse"&&/spouse|dependent/i.test(lines[i])) continue;
+      var m=lines[i].match(label);
+      if(m){ var iso=pullDateISO(m[1]); if(iso) return iso; }
+    }
+    return "";
+  }
+  function extractClientInfo(text,filename){
+    var lines=String(text||"").split("\n")
+      .map(function(l){ return l.replace(/\s+/g," ").trim(); })
+      .filter(function(l){ return l.length>0; });
+    var joined=lines.join("\n"), low=joined.toLowerCase();
+    var parsed=null;
+    try{ if(window.__ptsParseDocText)
+      parsed=window.__ptsParseDocText(text||"",{filename:filename||""}); }catch(e){}
+    var values={}, readOnly=[];
+    function put(field,value){ if(value!=null&&value!==""&&values[field]==null) values[field]=value; }
+
+    /* --- names --- */
+    var clientName=cleanPullName(parsed&&parsed.person)
+      ||pullNameAfter(lines,[/taxpayer(?:'s)? (?:full )?(?:legal )?name/i,
+        /client(?:'s)? (?:full )?(?:legal )?name/i,
+        /employee(?:'s)? (?:full )?name/i,
+        /your (?:full )?(?:legal )?name/i,
+        /name of (?:taxpayer|employee|client)/i]);
+    if(!clientName){
+      var first="";
+      /* first-name line alone is one word, so read it raw */
+      {
+        for(var fi=0;fi<lines.length;fi++){
+          var fm=lines[fi].match(/your first name(?: and middle initial)?\s*:?\s*([A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z]\.?)?)/i);
+          if(fm){ first=fm[1]; break; }
+        }
+      }
+      var last="";
+      for(var li=0;li<lines.length;li++){
+        if(/spouse/i.test(lines[li])) continue;
+        var lm=lines[li].match(/(?:your )?last name\s*:?\s*([A-Za-z][A-Za-z'’\-]*)/i);
+        if(lm){ last=lm[1]; break; }
+      }
+      if(first&&last) clientName=cleanPullName(first+" "+last);
+    }
+    put("client_name",clientName);
+    var spouseName=pullNameAfter(lines,[/spouse(?:'s)? (?:full )?(?:legal )?name/i,
+      /name of spouse/i]);
+    if(spouseName&&spouseName!==clientName) put("spouse_name",spouseName);
+    put("client_dob",pullDob(lines,"client"));
+    put("spouse_dob",pullDob(lines,"spouse"));
+
+    /* --- address: best-scoring city/state/ZIP, never the employer's --- */
+    var STATES="AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY";
+    var bestAddr=null;
+    lines.forEach(function(line,i){
+      var m=line.match(/([A-Za-z][A-Za-z .'\-]{1,42}?),?\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?\b/);
+      if(!m||STATES.indexOf(m[2])<0) return;
+      var beforeCity=line.slice(0,m.index);
+      var city=m[1].replace(/^.*?(?:address|city)\s*:?\s*/i,"").trim();
+      /* "123 Main St Charlotte" — street and city on one line */
+      var streetInCity=city.match(/^(.*?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Boulevard|Ct|Court|Pl|Place|Way|Hwy|Highway|Cir|Circle|Ter|Terrace|Pkwy|Parkway)\.?)\s+([A-Za-z][A-Za-z .'\-]*)$/i);
+      var street="";
+      if(streetInCity){
+        var houseNo=(beforeCity.match(/(\d+[A-Za-z]?)\s*$/)||[])[1]||"";
+        street=((houseNo?houseNo+" ":"")+streetInCity[1]).trim();
+        city=streetInCity[2].trim();
+      }
+      city=city.replace(/^(?:employee|taxpayer|client|mailing|home)\s+/i,"")
+               .split(" ").slice(-3).join(" ").trim();
+      if(!city||city.length<2) return;
+      if(!street){
+        var sameLine=beforeCity.replace(/^.*?\baddress\b\s*:?\s*/i,"").trim()
+          .replace(/[,]+$/,"").trim();
+        if(/\d/.test(sameLine)&&sameLine.length>=5&&sameLine.length<=70
+           &&!/employer|payer/i.test(sameLine)) street=sameLine;
+      }
+      if(!street&&i>0){
+        var prev=lines[i-1].replace(/^.*?\baddress\b\s*:?\s*/i,"").trim();
+        if((/^\d+\s+\S/.test(prev)||/^p\.?\s?o\.?\s+box\s+\d+/i.test(prev))
+           &&prev.length<=70) street=prev.replace(/[,]+$/,"");
+      }
+      var context=lines.slice(Math.max(0,i-3),i+1).join(" ");
+      var score=0;
+      if(/employee|taxpayer|client|mailing|home address|your address/i.test(context)) score+=5;
+      if(/employer|payer|preparer|firm|premier tax/i.test(context)) score-=7;
+      if(street) score+=2;
+      if(!bestAddr||score>bestAddr.score)
+        bestAddr={score:score,street:street,city:city,state:m[2],zip:m[3]};
+    });
+    if(bestAddr){
+      put("address",bestAddr.street);
+      put("city",bestAddr.city.charAt(0).toUpperCase()+bestAddr.city.slice(1));
+      put("state",bestAddr.state);
+      put("zip",bestAddr.zip);
+    }
+
+    /* --- phone / email (never the firm's own) --- */
+    for(var pi=0;pi<lines.length;pi++){
+      if(/preparer|firm|premier tax/i.test(lines[pi])) continue;
+      var pm=lines[pi].match(/(?:\+?1[\s.\-]?)?\(?(\d{3})\)?[\s.\-](\d{3})[\s.\-](\d{4})\b/);
+      if(pm&&(pm[1]+pm[2]+pm[3])!=="9802465302"){
+        put("phone",pm[1]+"-"+pm[2]+"-"+pm[3]); break;
+      }
+    }
+    var emails=joined.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g)||[];
+    for(var ei=0;ei<emails.length;ei++){
+      if(!/premier/i.test(emails[ei])){ put("email",emails[ei]); break; }
+    }
+
+    /* --- filing status: explicit label or a checked box only --- */
+    var statusMap={"single":"filing_single","married filing jointly":"filing_mfj",
+      "married filing separately":"filing_mfs","head of household":"filing_hoh"};
+    var statusText="";
+    var sm=joined.match(/filing status\s*[:\-]?\s*(single|married filing jointly|married filing separately|head of household)/i)
+      ||joined.match(/(?:☑|☒|\[x\]|\(x\)|✓|✔)\s*(single|married filing jointly|married filing separately|head of household)/i)
+      ||joined.match(/\b(single|married filing jointly|married filing separately|head of household)\s*(?:☑|☒|\[x\]|\(x\)|✓|✔)/i);
+    if(sm) statusText=sm[1].toLowerCase();
+    else if(parsed&&parsed.filingStatus)
+      statusText={single:"single",mfj:"married filing jointly",
+        hoh:"head of household",mfs:"married filing separately"}[parsed.filingStatus]||"";
+    if(statusText&&statusMap[statusText]) put(statusMap[statusText],true);
+
+    /* --- dependents: labeled lines or rows under a Dependents header --- */
+    var deps=[], seenDep={};
+    function addDep(name,relationship,dob){
+      name=cleanPullName(name);
+      if(!name||name===clientName||name===spouseName) return;
+      var key=name.toLowerCase();
+      if(seenDep[key]||deps.length>=4) return;
+      seenDep[key]=1;
+      deps.push({name:name,
+        relationship:relationship?relationship.charAt(0).toUpperCase()+relationship.slice(1).toLowerCase():"",
+        dob:dob||""});
+    }
+    var relRe="(son|daughter|child|stepchild|foster child|parent|mother|father|brother|sister|niece|nephew|grandchild|grandson|granddaughter|spouse|other)";
+    lines.forEach(function(line,i){
+      var dm=line.match(new RegExp("dependent\\s*\\d*\\s*(?:name)?\\s*[:\\-]\\s*([A-Za-z][A-Za-z .'-]{2,40})","i"));
+      if(dm){
+        var ctx=line+" "+(lines[i+1]||"")+" "+(lines[i+2]||"");
+        var rm=ctx.match(new RegExp("relationship\\s*[:\\-]?\\s*"+relRe,"i"))
+          ||ctx.match(new RegExp("\\b"+relRe+"\\b","i"));
+        addDep(dm[1],rm?rm[1]:"",pullDateISO(ctx.match(/date of birth|dob/i)?ctx:""));
+        return;
+      }
+      if(/^dependents?\b/i.test(line)||(/dependents?\b/i.test(line)&&/name|ssn|social|relationship/i.test(line))){
+        for(var j=i+1;j<Math.min(lines.length,i+8);j++){
+          var row=lines[j];
+          if(/^(name|dependent name)\b.*(ssn|social|relationship)/i.test(row)) continue;
+          if(/^(total|income|wages|adjusted|tax\b|credits?|filing)/i.test(row)) break;
+          var rr=row.match(new RegExp("^([A-Za-z][A-Za-z .'-]{2,40}?)\\s+(?:\\d{3}-\\d{2}-\\d{4}\\s+)?"+relRe+"\\b","i"));
+          if(rr) addDep(rr[1],rr[2],pullDateISO(row));
+        }
+      }
+    });
+    deps.forEach(function(dep,idx){
+      var n=idx+1;
+      put("dependent"+n+"_name",dep.name);
+      put("dependent"+n+"_dob",dep.dob);
+      put("dependent"+n+"_relationship",dep.relationship);
+    });
+
+    /* --- income-document checkboxes + read-only amounts --- */
+    var isW2=(parsed&&parsed.form==="W-2")||/wage and tax statement/.test(low);
+    var is1099=parsed&&/^1099/.test(parsed.form||"");
+    var isOldReturn=/form\s*1040|u\.?s\.? individual income tax return|tax return summary|prior[\s\-]year return|last year'?s (?:tax )?return/.test(low);
+    if(isW2) put("income_w2",true);
+    if(is1099) put("income_1099",true);
+    if(is1099&&/1099-?g|unemployment/.test(low)) put("income_unemployment",true);
+    if(is1099&&/1099-?r|ssa-?1099|social security benefit/.test(low)) put("income_retirement",true);
+    if(isOldReturn) put("send_last_year_s_tax_return__",true);
+    if(/1095-?a/.test(low)&&!/1095-?a[^.\n]{0,40}(required|if you)/i.test(joined))
+      put("marketplace_yes",true);
+    if(parsed&&parsed.form==="Schedule C"){
+      put("business_name",cleanPullName(parsed.org)||parsed.org);
+      (parsed.found||[]).forEach(function(f){
+        if(/gross receipts|gross income/i.test(f[0]))
+          put("schedulec_gross_income",Number(f[1]).toFixed(2));
+      });
+    }
+    var employer=(parsed&&parsed.org)||pullNameAfter(lines,
+      [/employer(?:'s)? name/i,/name of employer/i]);
+    if(isW2&&employer) readOnly.push("Employer: "+employer);
+    var einM=joined.match(/(?:employer identification number|employer'?s? ein|\bein\b)\D{0,16}(\d{2}-\d{7})\b/i);
+    if(einM){
+      if(parsed&&parsed.form==="Schedule C") put("business_ein",einM[1]);
+      else readOnly.push("Employer EIN: "+einM[1]);
+    }
+    if(parsed&&parsed.fields){
+      if(parsed.fields.eWages!=null)
+        readOnly.push("W-2 wages (Box 1): "+pullMoney(parsed.fields.eWages));
+      if(parsed.fields.eWithholding!=null)
+        readOnly.push("Federal tax withheld: "+pullMoney(parsed.fields.eWithholding));
+      if(parsed.fields.eStateWithholding!=null)
+        readOnly.push("State tax withheld: "+pullMoney(parsed.fields.eStateWithholding));
+    }
+    /* SSN: masked last 4 for checking only — never saved on this packet */
+    var ssnM=joined.match(/(?:employee|taxpayer|your)?\s*(?:ssn|social security number)\D{0,16}(\d{3})-(\d{2})-(\d{4})\b/i)
+      ||joined.match(/\b\d{3}-\d{2}-(\d{4})\b/);
+    if(ssnM) readOnly.push("Social Security number on the document ends in "
+      +ssnM[ssnM.length-1]+" (not saved on this packet — check it against the SS card)");
+
+    var docLabel=isOldReturn?"old tax return"
+      :(parsed&&parsed.title&&parsed.form?parsed.title
+      :(filename||"uploaded document"));
+    return {values:values,readOnly:readOnly,docLabel:docLabel};
+  }
+  window.__ptsPullClientInfo=extractClientInfo; /* lets the team verify the pull */
+
+  function pullFieldLabel(field){ return PULL_LABELS[field]||field; }
+  function pullDisplayValue(field,value){
+    if(value===true) return "checked";
+    if(/_dob$/.test(field)) return pdfValue("date",value);
+    return String(value);
+  }
+  /* Fill blanks only. Anything already typed stays exactly as typed and
+     is listed as kept; banking fields are refused here even if an
+     extractor ever produced one. */
+  function applyPulledInfo(info,acc){
+    Object.keys(info.values||{}).forEach(function(field){
+      if(/^bank_/.test(field)||field==="direct_deposit_yes"||field==="direct_deposit_no")
+        return;
+      var value=info.values[field], el=bankEl(field);
+      if(!el||value==null||value==="") return;
+      if(el.type==="checkbox"){
+        if(el.checked) return;
+        var group=el.getAttribute("data-exclusive"), conflict=null;
+        if(group) viewer.querySelectorAll('[data-exclusive="'+group+'"]')
+          .forEach(function(other){ if(other!==el&&other.checked) conflict=other; });
+        if(conflict){
+          acc.skipped.push(pullFieldLabel(field)
+            +" — a different box was already checked, so yours was kept");
+          return;
+        }
+        el.checked=true; el.classList.add("autofilled");
+        acc.filled.push(pullFieldLabel(field));
+        return;
+      }
+      var current=String(el.value||"").trim();
+      if(current){
+        if(current.toLowerCase()!==String(value).trim().toLowerCase())
+          acc.skipped.push(pullFieldLabel(field)+" — already typed (\""
+            +current+"\"), so yours was kept; the upload said \""
+            +pullDisplayValue(field,value)+"\"");
+        return;
+      }
+      el.value=value; el.classList.add("autofilled");
+      acc.filled.push(pullFieldLabel(field)+": "+pullDisplayValue(field,value));
+    });
+    (info.readOnly||[]).forEach(function(note){
+      if(acc.readOnly.indexOf(note)<0) acc.readOnly.push(note);
+    });
+  }
+  function setPullStatus(msg,isErr){
+    var s=document.getElementById("opfPullStatus"); if(!s) return;
+    s.textContent=msg;
+    s.className="opf-pull-status show"+(isErr?" err":"");
+  }
+  function renderPullSummary(acc){
+    var box=document.getElementById("opfPullSummary"); if(!box) return;
+    var html="";
+    if(acc.filled.length){
+      html+="<h4>Pulled from upload — check before saving</h4>"
+        +"<p>These boxes filled in <strong>yellow</strong> below"
+        +(acc.docs.length?" from "+esc(acc.docs.join(", ")):"")
+        +". Check each one against the document and fix anything that is wrong:</p><ul>"
+        +acc.filled.map(function(x){ return "<li>"+esc(x)+"</li>"; }).join("")+"</ul>"
+        +'<button class="btn btn-green btn-sm" type="button" data-pull-check="1">Check the yellow fields ↓</button>';
+    }
+    if(acc.skipped.length){
+      html+="<h4>Already typed — kept yours</h4><ul>"
+        +acc.skipped.map(function(x){ return "<li>"+esc(x)+"</li>"; }).join("")+"</ul>";
+    }
+    if(acc.readOnly.length){
+      html+="<h4>Also read — no box on this packet, so not saved here</h4><ul>"
+        +acc.readOnly.map(function(x){ return "<li>"+esc(x)+"</li>"; }).join("")+"</ul>";
+    }
+    if(acc.failed.length){
+      html+="<h4>Could not read</h4><ul>"
+        +acc.failed.map(function(x){ return "<li>"+esc(x)+"</li>"; }).join("")+"</ul>";
+    }
+    if(!acc.filled.length&&!acc.readOnly.length&&!acc.failed.length){
+      html+="<h4>Nothing readable was pulled from that upload</h4>"
+        +"<p>That is okay — the form still works. Type the basic info in below, "
+        +"or try a clearer photo, screenshot, or PDF of the old return or W-2.</p>";
+    }else if(!acc.filled.length&&acc.readOnly.length){
+      html+="<p>No basic-info boxes could be filled from that upload — "
+        +"type the basic info in below. The form still works.</p>";
+    }
+    html+="<p><strong>Banking was not pulled from the upload.</strong> "
+      +"Type the banking information in the Banking Information section below "
+      +"and re-enter the routing and account numbers to verify them — "
+      +"then add anything else the upload did not have.</p>";
+    box.innerHTML=html;
+    box.className="opf-pull-summary show";
+  }
+  var pullBusy=false;
+  function handlePullFiles(fileList){
+    var files=Array.prototype.slice.call(fileList||[]);
+    if(!files.length||pullBusy||currentId!=="packet") return;
+    if(!window.__ptsReadDocumentText){
+      setPullStatus("The document reader could not load — check the internet connection and tap the upload box again, or type the basic info in below. Banking is typed in either way.",true);
+      return;
+    }
+    pullBusy=true;
+    var btn=document.getElementById("opfPullBtn");
+    var btnText=btn?btn.innerHTML:"";
+    if(btn){ btn.disabled=true; btn.textContent="Reading your upload… keep this page open"; }
+    if(window.__ptsPreloadReader) window.__ptsPreloadReader();
+    var acc={filled:[],skipped:[],readOnly:[],docs:[],failed:[]};
+    var chain=Promise.resolve();
+    files.forEach(function(file,idx){
+      chain=chain.then(function(){
+        var where=" ("+(idx+1)+" of "+files.length+": "+file.name+")";
+        setPullStatus("Received — reading it here on this device…"+where);
+        return window.__ptsReadDocumentText(file,function(entry){
+          if(entry.statusMsg) setPullStatus(entry.statusMsg+where);
+        }).then(function(result){
+          if(currentId!=="packet") return;
+          var info=extractClientInfo(result&&result.text,file.name);
+          if(info.docLabel&&acc.docs.indexOf(info.docLabel)<0)
+            acc.docs.push(info.docLabel);
+          applyPulledInfo(info,acc);
+        }).catch(function(err){
+          acc.failed.push(file.name+" — "
+            +String((err&&err.message)||err||"could not be read")
+            +" Type the basic info in below, or upload a clearer copy.");
+        });
+      });
+    });
+    function done(){
+      pullBusy=false;
+      if(btn&&btn.isConnected){ btn.disabled=false; btn.innerHTML=btnText; }
+      if(currentId!=="packet") return;
+      renderPullSummary(acc);
+      if(acc.filled.length)
+        setPullStatus("✓ Done — "+acc.filled.length+" box"
+          +(acc.filled.length===1?"":"es")
+          +" pulled from the upload and highlighted yellow below. Check them before saving, then type in the banking information.");
+      else
+        setPullStatus("Done reading — no basic-info boxes were filled. See the note below, then type the basic info and banking in.",!!acc.failed.length);
+      var summary=document.getElementById("opfPullSummary");
+      if(summary) summary.scrollIntoView({behavior:"smooth",block:"nearest"});
+    }
+    chain.then(done,done);
+  }
+
   function openForm(id,values,savedId){
     var form=FORMS[id]; if(!form) return;
     if(currentId&&currentId!==id) drafts[currentId]=collect();
@@ -7143,6 +7593,18 @@ input[readonly]{background:var(--surface2);font-weight:800}
       '<p class="sub"><strong>Premier Tax Solutions Charlotte</strong> · Call or text 980-246-5302 · Mon–Sat 9am–7pm</p></div>'+
       '<button class="btn btn-outline btn-sm" type="button" data-opf-action="back">← All Forms</button></div>'+
       '<div class="opf-status" id="opfStatus" role="status" aria-live="polite"></div>'+
+      (id==="packet"
+        ? '<div class="opf-pull" id="opfPull">'
+          +'<button class="opf-pull-btn" type="button" id="opfPullBtn">📄 Upload old tax return or W-2 — pull client info <span>(less typing)</span></button>'
+          +'<input id="opfPullFiles" type="file" multiple accept="image/*,.jpg,.jpeg,.jfif,.png,.webp,.gif,.bmp,.pdf,.heic,.heif,.txt" style="position:absolute;opacity:0;width:1px;height:1px" aria-label="Upload old tax return or W-2 to pull client info">'
+          +"<p>Tap the gold box and pick the client's <strong>old tax return or W-2</strong> — PDF, photo, or screenshot (JPG/PNG/HEIC), more than one at a time if you have them. "
+          +"The basic info — name, date of birth, address, phone/email, filing status, spouse and dependents — fills in <strong>yellow</strong> below so you can check it fast when you are rushing. "
+          +"Anything you already typed stays. <strong>Banking is never pulled from an upload</strong> — type the banking information in and re-enter it to verify, plus anything else the upload does not have. "
+          +"The document is read on this device and is not uploaded to a server.</p>"
+          +'<div class="opf-pull-status" id="opfPullStatus" role="status" aria-live="polite"></div>'
+          +'<div class="opf-pull-summary" id="opfPullSummary" aria-live="polite"></div>'
+          +"</div>"
+        : "")+
       '<div class="opf-actions top">'+
         '<button class="btn btn-green" type="button" data-opf-action="download">Download Completed Form</button>'+
         '<button class="btn btn-gold" type="button" data-opf-action="save">Save It Here</button>'+
@@ -7167,6 +7629,10 @@ input[readonly]{background:var(--surface2);font-weight:800}
     applyValues(values||drafts[id]||null);
     applyBankingDefaults();
     refreshBankingLive();
+    /* Warm the document reader so the first old-return/W-2 upload starts
+       reading right away instead of downloading first. */
+    if(id==="packet"&&window.__ptsPreloadReader)
+      setTimeout(window.__ptsPreloadReader,400);
     viewer.scrollIntoView({behavior:"smooth",block:"start"});
     var t=document.getElementById("opfTitle");
     setTimeout(function(){ if(t) t.focus({preventScroll:true}); },350);
@@ -7379,6 +7845,11 @@ input[readonly]{background:var(--surface2);font-weight:800}
   });
   viewer.addEventListener("change",function(e){
     var el=e.target;
+    if(el.id==="opfPullFiles"){
+      handlePullFiles(el.files);
+      el.value="";
+      return;
+    }
     if(el.type==="checkbox"&&el.checked&&el.getAttribute("data-exclusive")){
       var g=el.getAttribute("data-exclusive");
       viewer.querySelectorAll('[data-exclusive="'+g+'"]').forEach(function(other){
@@ -7387,11 +7858,38 @@ input[readonly]{background:var(--surface2);font-weight:800}
     }
   });
   viewer.addEventListener("input",function(e){
+    if(e.target.classList) e.target.classList.remove("autofilled");
     var name=e.target.getAttribute&&e.target.getAttribute("data-field");
     if(name==="bank_routing"||name==="bank_routing_confirm"||
        name==="bank_account"||name==="bank_account_confirm") refreshBankingLive();
   });
+  ["dragenter","dragover"].forEach(function(ev){
+    viewer.addEventListener(ev,function(e){
+      var box=e.target.closest?e.target.closest("#opfPull"):null;
+      if(box){ e.preventDefault(); box.classList.add("drag"); }
+    });
+  });
+  ["dragleave","drop"].forEach(function(ev){
+    viewer.addEventListener(ev,function(e){
+      var box=e.target.closest?e.target.closest("#opfPull"):null;
+      if(box){ e.preventDefault(); box.classList.remove("drag"); }
+      if(ev==="drop"&&box) handlePullFiles(e.dataTransfer?e.dataTransfer.files:[]);
+    });
+  });
   viewer.addEventListener("click",function(e){
+    if(e.target.closest&&e.target.closest("#opfPullBtn")){
+      if(window.__ptsPreloadReader) window.__ptsPreloadReader();
+      setPullStatus("Pick the old tax return or W-2 now — PDF, photo, or screenshot. You can pick more than one.");
+      var picker=document.getElementById("opfPullFiles");
+      if(picker) picker.click();
+      return;
+    }
+    if(e.target.closest&&e.target.closest("[data-pull-check]")){
+      var first=viewer.querySelector(".autofilled");
+      if(first){ first.scrollIntoView({behavior:"smooth",block:"center"});
+        setTimeout(function(){ first.focus({preventScroll:true}); },350); }
+      return;
+    }
     var btn=e.target.closest?e.target.closest("[data-opf-action]"):null;
     if(!btn||!currentId) return;
     var action=btn.getAttribute("data-opf-action"), form=FORMS[currentId];
@@ -7403,7 +7901,12 @@ input[readonly]{background:var(--surface2);font-weight:800}
     }else if(action==="clear"){
       viewer.querySelectorAll("[data-field]").forEach(function(el){
         if(el.type==="checkbox") el.checked=false; else el.value="";
+        el.classList.remove("autofilled");
       });
+      var pullSummary=document.getElementById("opfPullSummary");
+      if(pullSummary){ pullSummary.innerHTML=""; pullSummary.className="opf-pull-summary"; }
+      var pullStatus=document.getElementById("opfPullStatus");
+      if(pullStatus){ pullStatus.textContent=""; pullStatus.className="opf-pull-status"; }
       delete drafts[currentId]; currentSavedId=null;
       applyBankingDefaults(); refreshBankingLive();
       setStatus("Form cleared — start fresh. (Any copy you already saved here is still under “Saved completed forms” below.)");
