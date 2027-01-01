@@ -339,6 +339,16 @@ footer .legal{border-top:1px solid rgba(255,255,255,.18);margin-top:30px;padding
 .chat-compose select{flex:0 1 190px;width:auto}
 .chat-compose input{flex:1 1 200px;min-width:0}
 .video-actions{margin-top:10px}
+.ai-videos{background:#0a1f3d;color:#fff;border:1.5px solid var(--gold);border-radius:var(--radius);padding:28px;margin-bottom:18px;box-shadow:var(--shadow)}
+.ai-videos h3{font-size:1.5rem;color:#fff;margin-bottom:6px}
+.ai-videos .ai-videos-intro{color:#d7e2f2;margin-bottom:20px;max-width:42rem}
+.ai-video-list{display:grid;gap:26px;max-width:760px;margin:0 auto}
+.ai-video{min-width:0}
+.ai-video h4{font-family:"Libre Baskerville",Georgia,serif;font-size:1.15rem;margin:0 0 4px;color:var(--gold2)}
+.ai-video p{color:#d7e2f2;font-size:.96rem;margin-bottom:10px}
+.ai-video video{display:block;width:100%;max-width:100%;height:auto;aspect-ratio:16/9;background:#000;border:1px solid rgba(227,199,102,.55);border-radius:14px}
+.ai-videos-note{margin:22px auto 0;max-width:760px;color:#d7e2f2;font-size:.94rem;border-top:1px solid rgba(227,199,102,.4);padding-top:14px}
+@media(max-width:640px){.ai-videos{padding:20px 16px}.ai-videos h3{font-size:1.3rem}}
 .whiteboard-wrap{margin-top:18px}
 .whiteboard-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
 .pen-swatch{width:42px;height:42px;border-radius:50%;border:3px solid var(--line);cursor:pointer;padding:0}
@@ -1083,6 +1093,28 @@ input[readonly]{background:var(--surface2);font-weight:800}
     </div>
 
     <div class="tab-panel" data-panel="training" hidden>
+      <div class="ai-videos">
+        <h3>AI Training Videos</h3>
+        <p class="ai-videos-intro">Watch these in order, then work through your training progress below.</p>
+        <div class="ai-video-list">
+          <div class="ai-video">
+            <h4>Video 1 — Introduction</h4>
+            <p>Meet Ms. Rayne and see how Premier Tax Training works.</p>
+            <video controls playsinline preload="metadata" src="https://premiertaxsolutionscharlotte.com/training/video1-introduction.mp4"></video>
+          </div>
+          <div class="ai-video">
+            <h4>Video 2 — Phase 1: IRS Training</h4>
+            <p>Navigate IRS VITA training, complete modules, score 80%+, send proof + test scores.</p>
+            <video controls playsinline preload="metadata" src="https://premiertaxsolutionscharlotte.com/training/video2-phase1-irs-training.mp4"></video>
+          </div>
+          <div class="ai-video">
+            <h4>Video 3 — Phase 2: Your PTIN</h4>
+            <p>What a PTIN is, apply/renew at IRS.gov/PTIN, send proof to Ms. Rayne.</p>
+            <video controls playsinline preload="metadata" src="https://premiertaxsolutionscharlotte.com/training/video3-phase2-ptin.mp4"></video>
+          </div>
+        </div>
+        <p class="ai-videos-note">Videos 4–5 coming soon: Building your business / W-9 &amp; paperwork, and Filing on the platform.</p>
+      </div>
       <div class="sec-head"><p class="kicker">Future Tax Specialist</p><h2>Premier Tax Training (Future Tax Specialist) 2027</h2>
       <p>Phase One: IRS VITA Link &amp; Learn — pass all 3 tests at 80% or higher. Phase Two: complete your certificate requirements, then train in ProTaxPro with Rayne before taking clients.</p></div>
       <div class="panel"><h3>Your progress</h3><div class="progress"><i id="trainingBar"></i></div><p id="trainingPct"></p><div id="trainingList"></div></div>
